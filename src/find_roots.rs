@@ -31,17 +31,17 @@ fn print_edge(log: &CCLog, x: &Addr, y: &Addr) {
     );
 }
 
-fn _print_known_edges(log: &CCLog, x: &Addr, known_edges: &Vec<Addr>) {
-    if known_edges.len() == 0 {
+fn _print_known_edges(log: &CCLog, x: &Addr, known_edges: &[Addr]) {
+    if known_edges.is_empty() {
         return;
     }
 
     println!("    known edges:");
     for e in known_edges.iter() {
         print!("       ");
-        print_node(&log, &e);
+        print_node(log, e);
         print!(" ");
-        print_edge(&log, e, x);
+        print_edge(log, e, x);
         println!(" 0x{:x}", x);
     }
 }
@@ -91,10 +91,10 @@ fn explain_root(log: &CCLog, root: &Addr) {
     }
 }
 
-fn print_path(log: &CCLog, path: &Vec<Addr>) {
+fn print_path(log: &CCLog, path: &[Addr]) {
     let root = path.first().unwrap();
     print_node(log, root);
-    println!("");
+    println!();
     let mut prev = root;
 
     for p in path.split_first().unwrap().1 {
@@ -102,16 +102,16 @@ fn print_path(log: &CCLog, path: &Vec<Addr>) {
         print_edge(log, prev, p);
         print!(" ");
         print_node(log, p);
-        println!("");
+        println!();
         prev = p;
     }
 
-    println!("");
+    println!();
 
     explain_root(
-        &log, /* args, knownEdgesFn, ga, num_known, roots, */ &root,
+        log, /* args, knownEdgesFn, ga, num_known, roots, */ root,
     );
-    println!("");
+    println!();
 }
 
 pub fn find_roots(log: &mut CCLog, target: Addr) {
@@ -147,8 +147,8 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
             .map(|(x, _)| x),
     ) {
         start_node.edges.push(EdgeInfo {
-            addr: r.clone(),
-            label: empty_label.clone(),
+            addr: *r,
+            label: empty_label,
         });
     }
     assert!(log.nodes.insert(start_addr, start_node).is_none());
@@ -183,11 +183,11 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
         let new_dist_node = (new_dist, Some(x));
         for e in &x_node.edges {
             let y = &e.addr;
-            match &distances.get(y) {
-                &Some(&(y_dist, _)) => assert!(y_dist <= new_dist),
-                &None => {
-                    distances.insert(y.clone(), new_dist_node.clone());
-                    work_list.push_back(y.clone());
+            match distances.get(y) {
+                Some(&(y_dist, _)) => assert!(y_dist <= new_dist),
+                None => {
+                    distances.insert(*y, new_dist_node);
+                    work_list.push_back(*y);
                 }
             }
         }
@@ -203,7 +203,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
         let mut p = print_work_list.pop_front().unwrap();
         let mut path = Vec::new();
         while distances.contains_key(&p) {
-            path.push(p.clone());
+            path.push(p);
             match distances.get(&p).unwrap().1 {
                 Some(next_p) => p = next_p,
                 None => break,
@@ -212,7 +212,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
 
         if path.is_empty() {
             println!("Didn't find a path.");
-            println!("");
+            println!();
             // XXX print information about known edges.
         } else {
             assert_eq!(path.last(), Some(&start_addr));
@@ -220,7 +220,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
             path.pop();
             path.reverse();
 
-            print_path(&log, &path);
+            print_path(log, &path);
         }
     }
 }

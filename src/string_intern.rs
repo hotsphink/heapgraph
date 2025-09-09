@@ -18,20 +18,16 @@ impl StringIntern {
     }
 
     pub fn add(&mut self, s: &str) -> Atom {
-        match self.to_atom.get(s) {
-            Some(v) => return v.clone(),
-            None => (),
+        if let Some(v) = self.to_atom.get(s) {
+            return *v;
         }
         let new_id = self.to_atom.len();
         assert_eq!(self.to_atom.insert(String::from(s), new_id), None);
         assert_eq!(self.from_atom.insert(new_id, String::from(s)), None);
-        return new_id;
+        new_id
     }
 
     pub fn get(&self, atom: &Atom) -> &str {
-        match self.from_atom.get(atom) {
-            Some(s) => return s,
-            None => panic!("Didn't find atom"),
-        }
+        self.from_atom.get(atom).expect("Didn't find atom")
     }
 }

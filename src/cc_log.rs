@@ -36,10 +36,7 @@ pub struct EdgeInfo {
 
 impl EdgeInfo {
     fn new(addr: Addr, label: Atom) -> EdgeInfo {
-        EdgeInfo {
-            addr: addr,
-            label: label,
-        }
+        EdgeInfo { addr, label }
     }
 }
 
@@ -64,8 +61,8 @@ impl fmt::Display for NodeType {
 impl GraphNode {
     pub fn new(node_type: NodeType, label: Atom) -> GraphNode {
         GraphNode {
-            node_type: node_type,
-            label: label,
+            node_type,
+            label,
             edges: Vec::new(),
         }
     }
@@ -110,7 +107,7 @@ fn read_addr_val(s: &[u8]) -> (u64, usize) {
     let mut addr = 0;
     let mut chars_read = 0;
     for c in s {
-        if *c == ' ' as u8 {
+        if *c == b' ' {
             break;
         }
         addr *= 16;
@@ -153,7 +150,7 @@ enum ParseChunk<'a> {
 fn split_addr(mut s: &[u8]) -> (Addr, usize) {
     expect_bytes(b"0x", s);
     s = &s[2..];
-    let (new_addr, addr_len) = read_addr_val(&s);
+    let (new_addr, addr_len) = read_addr_val(s);
     (new_addr, 2 + addr_len)
 }
 
@@ -165,22 +162,22 @@ fn process_string_with_refcount(
     let mut addr = None;
     let mut rc = None;
     for e in chunks {
-        match e {
-            &ParseChunk::FixedString(expected) => {
+        match *e {
+            ParseChunk::FixedString(expected) => {
                 expect_bytes(expected, s);
                 s = &s[expected.len()..];
             }
-            &ParseChunk::Address => {
+            ParseChunk::Address => {
                 assert!(
                     addr.is_none(),
                     "Only expected one address in ParseChunk list"
                 );
-                let (new_addr, addr_len) = split_addr(&s);
+                let (new_addr, addr_len) = split_addr(s);
                 addr = Some(new_addr);
                 s = &s[addr_len..];
             }
-            &ParseChunk::RefCount => {
-                let (rc_val, rc_len) = read_refcount_val(&s);
+            ParseChunk::RefCount => {
+                let (rc_val, rc_len) = read_refcount_val(s);
                 assert!(
                     rc.is_none(),
                     "Only expected one refcount in ParseChunk list"
@@ -191,7 +188,7 @@ fn process_string_with_refcount(
         }
     }
 
-    (addr, atoms.add(from_utf8(&s).unwrap()), rc)
+    (addr, atoms.add(from_utf8(s).unwrap()), rc)
 }
 
 fn process_string(atoms: &mut StringIntern, chunks: &[ParseChunk], s: &[u8]) -> (Addr, Atom) {
@@ -221,7 +218,7 @@ impl CCLog {
     }
 
     pub fn atomize_addr(addr_str: &str) -> Addr {
-        match u64::from_str_radix(&addr_str, 16) {
+        match u64::from_str_radix(addr_str, 16) {
             Ok(v) => v,
             Err(_) => {
                 println!("Invalid address string: {}", addr_str);
@@ -250,22 +247,22 @@ impl CCLog {
     }
 
     fn atomize_weakmap_addr(x: &str) -> Addr {
-        CCLog::atomize_addr(if x == "(nil)" { "0" } else { &x })
+        CCLog::atomize_addr(if x == "(nil)" { "0" } else { x })
     }
 
-    fn parse_addr_line(mut atoms: &mut StringIntern, addr: Addr, s: &[u8]) -> Option<ParsedLine> {
+    fn parse_addr_line(atoms: &mut StringIntern, addr: Addr, s: &[u8]) -> Option<ParsedLine> {
         match s[2] as char {
             'g' => {
-                if s[3] == 'c' as u8 {
+                if s[3] == b'c' {
                     // [gc] or [gc.marked]
-                    if s[4] == ']' as u8 {
-                        let label = process_string_fixed(&mut atoms, b" [gc] ", s);
+                    if s[4] == b']' {
+                        let label = process_string_fixed(atoms, b" [gc] ", s);
                         return Some(ParsedLine::Node(
                             addr,
                             GraphNode::new(NodeType::GC(false), label),
                         ));
                     } else {
-                        let label = process_string_fixed(&mut atoms, b" [gc.marked] ", s);
+                        let label = process_string_fixed(atoms, b" [gc.marked] ", s);
                         return Some(ParsedLine::Node(
                             addr,
                             GraphNode::new(NodeType::GC(true), label),
@@ -282,7 +279,7 @@ impl CCLog {
                     ParseChunk::RefCount,
                     ParseChunk::FixedString(b"] "),
                 ];
-                if let (None, label, Some(rc)) = process_string_with_refcount(&mut atoms, &ps, s) {
+                if let (None, label, Some(rc)) = process_string_with_refcount(atoms, &ps, s) {
                     Some(ParsedLine::Node(
                         addr,
                         GraphNode::new(NodeType::RefCounted(rc), label),
@@ -297,7 +294,7 @@ impl CCLog {
                     ParseChunk::RefCount,
                     ParseChunk::FixedString(b"]"),
                 ];
-                if let (None, _, Some(count)) = process_string_with_refcount(&mut atoms, &ps, s) {
+                if let (None, _, Some(count)) = process_string_with_refcount(atoms, &ps, s) {
                     // XXX Comments say that 0x0 is in the
                     // results sometimes. Is this still true?
                     Some(ParsedLine::KnownEdge(addr, count))
@@ -308,7 +305,7 @@ impl CCLog {
         }
     }
 
-    fn parse_line(mut atoms: &mut StringIntern, line: &str) -> ParsedLine {
+    fn parse_line(atoms: &mut StringIntern, line: &str) -> ParsedLine {
         let s = line.as_bytes();
         match s[0] as char {
             '>' => {
@@ -317,12 +314,12 @@ impl CCLog {
                     ParseChunk::Address,
                     ParseChunk::FixedString(b" "),
                 ];
-                let (addr, label) = process_string(&mut atoms, &ps, s);
+                let (addr, label) = process_string(atoms, &ps, s);
                 ParsedLine::Edge(EdgeInfo::new(addr, label))
             }
             '#' => ParsedLine::Comment,
             'W' => {
-                if let Some(caps) = WEAK_MAP_RE.captures(&line) {
+                if let Some(caps) = WEAK_MAP_RE.captures(line) {
                     let map = CCLog::atomize_weakmap_addr(caps.get(1).unwrap().as_str());
                     let key = CCLog::atomize_weakmap_addr(caps.get(2).unwrap().as_str());
                     let delegate = CCLog::atomize_weakmap_addr(caps.get(3).unwrap().as_str());
@@ -337,7 +334,7 @@ impl CCLog {
                     ParseChunk::FixedString(b"IncrementalRoot "),
                     ParseChunk::Address,
                 ];
-                let (addr, _) = process_string(&mut atoms, &ps, s);
+                let (addr, _) = process_string(atoms, &ps, s);
                 ParsedLine::IncrRoot(addr)
             }
             '=' => {
@@ -346,8 +343,8 @@ impl CCLog {
             }
             _ => {
                 // All of the remaining cases start with an address.
-                let (addr, addr_len) = split_addr(&s);
-                if let Some(pl) = CCLog::parse_addr_line(&mut atoms, addr, &s[addr_len..]) {
+                let (addr, addr_len) = split_addr(s);
+                if let Some(pl) = CCLog::parse_addr_line(atoms, addr, &s[addr_len..]) {
                     pl
                 } else {
                     panic!("Unknown line {}", line)
