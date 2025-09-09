@@ -1,8 +1,6 @@
 use std::env;
 use std::fs::File;
 
-#[macro_use]
-extern crate lazy_static;
 extern crate fnv;
 extern crate regex;
 

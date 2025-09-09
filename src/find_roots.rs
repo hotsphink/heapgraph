@@ -3,11 +3,12 @@ use std::collections::HashMap;
 use std::collections::vec_deque::VecDeque;
 use std::hash::BuildHasherDefault;
 
-use cc_log::Addr;
-use cc_log::CCLog;
-use cc_log::EdgeInfo;
-use cc_log::GraphNode;
-use cc_log::NodeType;
+use crate::cc_log::Addr;
+use crate::cc_log::CCLog;
+use crate::cc_log::EdgeInfo;
+use crate::cc_log::GraphNode;
+use crate::cc_log::LogType;
+use crate::cc_log::NodeType;
 
 fn print_node(log: &CCLog, node: &Addr) {
     // XXX Should also support Windows-formatted addresses.
@@ -30,7 +31,7 @@ fn print_edge(log: &CCLog, x: &Addr, y: &Addr) {
     );
 }
 
-fn print_known_edges(log: &CCLog, x: &Addr, known_edges: &Vec<Addr>) {
+fn _print_known_edges(log: &CCLog, x: &Addr, known_edges: &Vec<Addr>) {
     if known_edges.len() == 0 {
         return;
     }

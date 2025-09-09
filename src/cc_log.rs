@@ -8,9 +8,9 @@ use std::hash::BuildHasherDefault;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::str::from_utf8;
+use std::sync::LazyLock;
 
-use string_intern::Atom;
-use string_intern::StringIntern;
+use crate::string_intern::{Atom, StringIntern};
 
 pub type Addr = u64;
 
@@ -75,7 +75,7 @@ pub type AddrHashSet = HashSet<Addr, BuildHasherDefault<FnvHasher>>;
 
 pub struct CCLog {
     pub nodes: HashMap<Addr, GraphNode, BuildHasherDefault<FnvHasher>>,
-    pub weak_map_entries: Vec<WeakMapEntry>,
+    pub _weak_map_entries: Vec<WeakMapEntry>,
     pub incr_roots: AddrHashSet,
     atoms: StringIntern,
     // XXX Should tracking address formatting (eg win vs Linux).
@@ -94,14 +94,14 @@ enum ParsedLine {
     KnownEdge(Addr, i32),
 }
 
-lazy_static! {
-    static ref WEAK_MAP_RE: Regex = Regex::new(r"^WeakMapEntry map=(?:0x)?([:xdigit:]+|\(nil\)) key=(?:0x)?([:xdigit:]+|\(nil\)) keyDelegate=(?:0x)?([:xdigit:]+|\(nil\)) value=(?:0x)?([:xdigit:]+)\r?").unwrap();
-}
+static WEAK_MAP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^WeakMapEntry map=(?:0x)?([:xdigit:]+|\(nil\)) key=(?:0x)?([:xdigit:]+|\(nil\)) keyDelegate=(?:0x)?([:xdigit:]+|\(nil\)) value=(?:0x)?([:xdigit:]+)\r?").unwrap()
+});
 
 fn addr_char_val(c: u8) -> u64 {
     match c {
-        48...57 => u64::from(c) - 48,       // digits
-        97...102 => u64::from(c) - 97 + 10, // lower case a-f
+        48..=57 => u64::from(c) - 48,       // digits
+        97..=102 => u64::from(c) - 97 + 10, // lower case a-f
         _ => panic!("invalid character {}", c as char),
     }
 }
@@ -122,7 +122,7 @@ fn read_addr_val(s: &[u8]) -> (u64, usize) {
 
 fn refcount_char_val(c: u8) -> Option<i32> {
     match c {
-        48...57 => Some(i32::from(c) - 48), // digits
+        48..=57 => Some(i32::from(c) - 48), // digits
         _ => None,
     }
 }
@@ -212,7 +212,7 @@ impl CCLog {
     fn new() -> CCLog {
         CCLog {
             nodes: HashMap::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
-            weak_map_entries: Vec::new(),
+            _weak_map_entries: Vec::new(),
             incr_roots: HashSet::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
             atoms: StringIntern::new(),
             garbage: HashSet::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
@@ -373,7 +373,7 @@ impl CCLog {
                     curr_node = Some((addr, n));
                 }
                 ParsedLine::Edge(e) => curr_node.as_mut().unwrap().1.edges.push(e),
-                ParsedLine::WeakMap(_, _, _, _) => {}
+                ParsedLine::WeakMap(_map, _key, _delegate, _value) => {}
                 ParsedLine::IncrRoot(addr) => {
                     cc_graph.incr_roots.insert(addr);
                 }
