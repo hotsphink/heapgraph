@@ -23,12 +23,13 @@ pub struct WeakMapEntry {
     */
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Debug)]
 pub enum NodeType {
     RefCounted(i32),
-    GC(bool),
+    GC(char),
 }
 
+#[derive(Debug)]
 pub struct EdgeInfo {
     pub addr: Addr,
     pub label: Atom,
@@ -40,6 +41,7 @@ impl EdgeInfo {
     }
 }
 
+#[derive(Debug)]
 pub struct GraphNode {
     pub node_type: NodeType,
     pub label: Atom,
@@ -53,7 +55,16 @@ impl fmt::Display for NodeType {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             NodeType::RefCounted(rc) => write!(f, "rc={}", rc),
-            NodeType::GC(is_marked) => write!(f, "gc{}", if is_marked { ".marked" } else { "" }),
+            NodeType::GC(color) => write!(
+                f,
+                "gc[{}]",
+                match color {
+                    'W' => "white",
+                    'B' => "black",
+                    'G' => "gray",
+                    _ => "unknown",
+                }
+            ),
         }
     }
 }
@@ -140,8 +151,9 @@ fn expect_bytes(expected: &[u8], s: &[u8]) -> Result<(), ParseError> {
         if *x as char != *y as char {
             return Err(ParseError::new(
                 format!(
-                    "Unexpected character: got '{}', expected '{}'",
-                    *y as char, *x as char
+                    "Unexpected character: got '{}', expected '{:?}'",
+                    *y as char,
+                    String::from_utf8_lossy(expected)
                 )
                 .as_str(),
             ));
@@ -181,7 +193,7 @@ impl ParseError {
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(source) = &self.source {
-            write!(f, "{}\ndue to {}", self.message, source)
+            write!(f, "{}, due to\n{}", self.message, source)
         } else {
             write!(f, "{}", self.message)
         }
@@ -308,10 +320,19 @@ impl CCLog {
         self.nodes.get(node).map(|g| self.atom_string(&g.label))
     }
 
-    fn add_node(&mut self, curr_node: Option<(Addr, GraphNode)>) {
+    fn add_node(&mut self, curr_node: Option<(Addr, GraphNode)>) -> Result<(), ParseError> {
         if let Some((addr, mut node)) = curr_node {
             node.edges.shrink_to_fit();
-            assert!(self.nodes.insert(addr, node).is_none());
+            if self.nodes.insert(addr, node).is_none() {
+                Ok(())
+            } else {
+                //Err(ParseError::new("duplicate address"))
+                //println!("duplicate! {:08x}", addr);
+                // Could check whether the descriptor is the same?
+                Ok(())
+            }
+        } else {
+            Ok(()) // ???
         }
     }
 
@@ -332,13 +353,14 @@ impl CCLog {
                         let label = process_string_fixed(atoms, b" [gc] ", s)?;
                         return Ok(Some(ParsedLine::Node(
                             addr,
-                            GraphNode::new(NodeType::GC(false), label),
+                            GraphNode::new(NodeType::GC('W'), label),
                         )));
                     } else {
                         let label = process_string_fixed(atoms, b" [gc.marked] ", s)?;
+                        // FIXME
                         return Ok(Some(ParsedLine::Node(
                             addr,
-                            GraphNode::new(NodeType::GC(true), label),
+                            GraphNode::new(NodeType::GC('B'), label),
                         )));
                     }
                 }
@@ -361,18 +383,38 @@ impl CCLog {
                     Ok(None)
                 }
             }
+            ' ' => {
+                match s[1] {
+                    b'B' | b'G' | b'W' => {
+                        // 0xaddr B some GC thing
+                        let color = s[1] as char;
+                        let expect = [b' ', s[1], b' '];
+                        let label = process_string_fixed(atoms, &expect, s)?;
+                        Ok(Some(ParsedLine::Node(
+                            addr,
+                            GraphNode::new(NodeType::GC(color), label),
+                        )))
+                    }
+                    _ => Err(ParseError::new(&format!(
+                        "Invalid color char '{}' after space",
+                        s[1] as char
+                    ))),
+                }
+            }
             _ => {
                 let ps = [
                     ParseChunk::FixedString(b" [known="),
                     ParseChunk::RefCount,
                     ParseChunk::FixedString(b"]"),
                 ];
-                if let (None, _, Some(count)) = process_string_with_refcount(atoms, &ps, s)? {
-                    // XXX Comments say that 0x0 is in the
-                    // results sometimes. Is this still true?
-                    Ok(Some(ParsedLine::KnownEdge(addr, count)))
-                } else {
-                    Ok(None)
+                match process_string_with_refcount(atoms, &ps, s) {
+                    Ok((None, _, Some(count))) => {
+                        // XXX Comments say that 0x0 is in the
+                        // results sometimes. Is this still true?
+                        Ok(Some(ParsedLine::KnownEdge(addr, count)))
+                    }
+                    Ok(_) => Ok(None),
+                    Err(e) => Err(ParseError::with_source("Wanted string with refcount", e)),
                 }
             }
         }
@@ -417,16 +459,17 @@ impl CCLog {
             _ => {
                 // All of the remaining cases start with an address.
                 let (addr, addr_len) = split_addr(s)?;
-                if let Some(pl) = CCLog::parse_addr_line(atoms, addr, &s[addr_len..])? {
+                let rest = &s[addr_len..];
+                if let Some(pl) = CCLog::parse_addr_line(atoms, addr, rest)? {
                     Ok(pl)
                 } else {
-                    Err(format!("Unknown line {}", line).into())
+                    Err(format!("Expected address in line {}", line).into())
                 }
             }
         }
     }
 
-    pub fn parse(f: File) -> CCLog {
+    pub fn parse(f: File) -> Result<CCLog, ParseError> {
         let reader = BufReader::new(f);
         let mut cc_graph = CCLog::new();
         let mut curr_node = None;
@@ -434,15 +477,26 @@ impl CCLog {
         let mut atoms = StringIntern::new();
 
         for (lineno, res) in reader.lines().enumerate() {
+            if lineno > 0 && lineno % 1000000 == 0 {
+                println!("processed {} lines...", lineno);
+            }
             let line = res.unwrap();
             let parsed = CCLog::parse_line(&mut atoms, &line);
             if let Err(e) = parsed {
-                panic!("{:?} at line {}", e, lineno);
+                return Err(ParseError::with_source(
+                    &format!("parse error at line {}", lineno),
+                    e,
+                ));
             }
             let pl = parsed.unwrap();
             match pl {
                 ParsedLine::Node(addr, n) => {
-                    cc_graph.add_node(curr_node);
+                    if let Err(e) = cc_graph.add_node(curr_node) {
+                        return Err(ParseError::with_source(
+                            &format!("error at line {}: '{}'", lineno, line),
+                            e,
+                        ));
+                    }
                     curr_node = Some((addr, n));
                 }
                 ParsedLine::Edge(e) => curr_node.as_mut().unwrap().1.edges.push(e),
@@ -452,7 +506,7 @@ impl CCLog {
                 }
                 ParsedLine::Comment => (),
                 ParsedLine::Separator => {
-                    cc_graph.add_node(curr_node);
+                    cc_graph.add_node(curr_node)?;
                     curr_node = None;
                 }
                 ParsedLine::Garbage(obj) => assert!(cc_graph.garbage.insert(obj)),
@@ -463,6 +517,6 @@ impl CCLog {
         }
 
         cc_graph.atoms = atoms;
-        cc_graph
+        Ok(cc_graph)
     }
 }

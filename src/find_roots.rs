@@ -53,7 +53,7 @@ fn explain_root(log: &CCLog, root: &Addr) {
     // XXX Should also support Windows-formatted addresses.
     print!("    Root 0x{:x} ", root);
 
-    if root_node.node_type == NodeType::GC(true) {
+    if root_node.node_type == NodeType::GC('B') || root_node.node_type == NodeType::GC('G') {
         println!("is a marked GC object.");
         if root_is_incr {
             println!("    It is an incremental root, which means it was touched during an incremental CC.");
@@ -135,13 +135,13 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
         !log.nodes.contains_key(&start_addr),
         "Fake object already exists in the graph"
     );
-    let mut start_node = GraphNode::new(NodeType::GC(false), log.atomize_label("START_NODE"));
+    let mut start_node = GraphNode::new(NodeType::GC('W'), log.atomize_label("START_NODE"));
     let empty_label = log.atomize_label("");
     for r in log.known_edges.keys().chain(log.incr_roots.iter()).chain(
         log.nodes
             .iter()
             .filter(|&(_, gn)| match gn.node_type {
-                NodeType::GC(b) => b,
+                NodeType::GC(c) => c == 'B' || c == 'G',
                 _ => false,
             })
             .map(|(x, _)| x),

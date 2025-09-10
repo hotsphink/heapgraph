@@ -25,9 +25,15 @@ fn main() {
     };
 
     println!("Parsing file.");
-    let mut cc_log = CCLog::parse(f);
-    let target = CCLog::atomize_addr(&target_string);
+    match CCLog::parse(f) {
+        Ok(mut cc_log) => {
+            let target = CCLog::atomize_addr(&target_string);
 
-    println!("Finding roots.");
-    find_roots::find_roots(&mut cc_log, target);
+            println!("Finding roots.");
+            find_roots::find_roots(&mut cc_log, target);
+        }
+        Err(e) => {
+            println!("{}", e);
+        }
+    }
 }

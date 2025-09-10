@@ -20,5 +20,10 @@ fn main() {
     };
 
     println!("Parsing file.");
-    let gc_log = CCLog::parse(f);
+    match CCLog::parse(f) {
+        Ok(gc_log) => {}
+        Err(e) => {
+            println!("{}", e);
+        }
+    }
 }
