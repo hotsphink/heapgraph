@@ -1,14 +1,13 @@
+use fnv::FnvHasher;
 use std::collections::HashMap;
 use std::collections::vec_deque::VecDeque;
 use std::hash::BuildHasherDefault;
-use fnv::FnvHasher;
 
-use cc_log::CCLog;
 use cc_log::Addr;
+use cc_log::CCLog;
+use cc_log::EdgeInfo;
 use cc_log::GraphNode;
 use cc_log::NodeType;
-use cc_log::EdgeInfo;
-
 
 fn print_node(log: &CCLog, node: &Addr) {
     // XXX Should also support Windows-formatted addresses.
@@ -16,17 +15,20 @@ fn print_node(log: &CCLog, node: &Addr) {
     print!("0x{:x} [{}]", node, label);
 }
 
-
 fn print_edge(log: &CCLog, x: &Addr, y: &Addr) {
-    print!("--[{}]-->",
-           &log.nodes.get(x).unwrap()
-           .edges.iter()
-           .filter(|e| &e.addr == y)
-           .map(|e| log.atom_string(&e.label))
-           .collect::<Vec<String>>()
-           .join(", "));
+    print!(
+        "--[{}]-->",
+        &log.nodes
+            .get(x)
+            .unwrap()
+            .edges
+            .iter()
+            .filter(|e| &e.addr == y)
+            .map(|e| log.atom_string(&e.label))
+            .collect::<Vec<String>>()
+            .join(", ")
+    );
 }
-
 
 fn print_known_edges(log: &CCLog, x: &Addr, known_edges: &Vec<Addr>) {
     if known_edges.len() == 0 {
@@ -43,7 +45,6 @@ fn print_known_edges(log: &CCLog, x: &Addr, known_edges: &Vec<Addr>) {
     }
 }
 
-
 fn explain_root(log: &CCLog, root: &Addr) {
     let root_node = log.nodes.get(root).unwrap();
     let root_is_incr = log.incr_roots.contains(root);
@@ -56,7 +57,7 @@ fn explain_root(log: &CCLog, root: &Addr) {
         if root_is_incr {
             println!("    It is an incremental root, which means it was touched during an incremental CC.");
         }
-        return
+        return;
     }
 
     let root_rc = match root_node.node_type {
@@ -72,7 +73,10 @@ fn explain_root(log: &CCLog, root: &Addr) {
         }
     };
 
-    println!("is a ref counted object with {} unknown edge(s).", num_unknown);
+    println!(
+        "is a ref counted object with {} unknown edge(s).",
+        num_unknown
+    );
 
     // XXX Where is this list of known edges supposed to come from?
     // The "known_edges" field of the log is the number of known
@@ -80,10 +84,11 @@ fn explain_root(log: &CCLog, root: &Addr) {
     // print_known_edges(&log, &root, known_edges: &Vec<Addr>) {
 
     if root_is_incr {
-        println!("    It is an incremental root, which means it was touched during an incremental CC.");
+        println!(
+            "    It is an incremental root, which means it was touched during an incremental CC."
+        );
     }
 }
-
 
 fn print_path(log: &CCLog, path: &Vec<Addr>) {
     let root = path.first().unwrap();
@@ -102,15 +107,19 @@ fn print_path(log: &CCLog, path: &Vec<Addr>) {
 
     println!("");
 
-    explain_root(&log, /* args, knownEdgesFn, ga, num_known, roots, */ &root);
+    explain_root(
+        &log, /* args, knownEdgesFn, ga, num_known, roots, */ &root,
+    );
     println!("");
 }
 
 pub fn find_roots(log: &mut CCLog, target: Addr) {
     let mut work_list = VecDeque::new();
     // XXX Not setting the initial capacity makes this method about 10 times slower.
-    let mut distances = HashMap::with_capacity_and_hasher(log.nodes.len(),
-                                                          BuildHasherDefault::<FnvHasher>::default());
+    let mut distances = HashMap::with_capacity_and_hasher(
+        log.nodes.len(),
+        BuildHasherDefault::<FnvHasher>::default(),
+    );
     let mut limit = -1;
 
     // XXX Ignore weak maps for now. See find_roots.py for how that
@@ -120,17 +129,26 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
 
     // Create a fake start object that points to the roots and add it
     // to the graph.
-    let start_addr : Addr = 1;
-    assert!(!log.nodes.contains_key(&start_addr),
-            "Fake object already exists in the graph");
+    let start_addr: Addr = 1;
+    assert!(
+        !log.nodes.contains_key(&start_addr),
+        "Fake object already exists in the graph"
+    );
     let mut start_node = GraphNode::new(NodeType::GC(false), log.atomize_label("START_NODE"));
     let empty_label = log.atomize_label("");
-    for r in log.known_edges.keys()
-        .chain(log.incr_roots.iter())
-        .chain(log.nodes.iter()
-               .filter(|&(_, gn)| match gn.node_type { NodeType::GC(b) => b, _ => false })
-               .map(|(x, _)| x)) {
-        start_node.edges.push(EdgeInfo { addr:r.clone(), label: empty_label.clone() });
+    for r in log.known_edges.keys().chain(log.incr_roots.iter()).chain(
+        log.nodes
+            .iter()
+            .filter(|&(_, gn)| match gn.node_type {
+                NodeType::GC(b) => b,
+                _ => false,
+            })
+            .map(|(x, _)| x),
+    ) {
+        start_node.edges.push(EdgeInfo {
+            addr: r.clone(),
+            label: empty_label.clone(),
+        });
     }
     assert!(log.nodes.insert(start_addr, start_node).is_none());
     assert!(distances.insert(start_addr, (-1, None)).is_none());
@@ -143,7 +161,10 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
         let x = work_list.pop_front().unwrap();
         let dist = distances.get(&x).as_mut().unwrap().0;
 
-        assert!(dist >= limit, "work_list should see nodes in increasing distance order");
+        assert!(
+            dist >= limit,
+            "work_list should see nodes in increasing distance order"
+        );
         limit = dist;
 
         if x == target {
@@ -184,7 +205,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
             path.push(p.clone());
             match distances.get(&p).unwrap().1 {
                 Some(next_p) => p = next_p,
-                None => break
+                None => break,
             };
         }
 
@@ -201,5 +222,4 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
             print_path(&log, &path);
         }
     }
-
 }

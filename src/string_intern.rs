@@ -1,6 +1,6 @@
+use fnv::FnvHasher;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
-use fnv::FnvHasher;
 
 pub type Atom = usize;
 
@@ -20,7 +20,7 @@ impl StringIntern {
     pub fn add(&mut self, s: &str) -> Atom {
         match self.to_atom.get(s) {
             Some(v) => return v.clone(),
-            None => ()
+            None => (),
         }
         let new_id = self.to_atom.len();
         assert_eq!(self.to_atom.insert(String::from(s), new_id), None);
@@ -31,9 +31,7 @@ impl StringIntern {
     pub fn get(&self, atom: &Atom) -> &str {
         match self.from_atom.get(atom) {
             Some(s) => return s,
-            None => panic!("Didn't find atom")
+            None => panic!("Didn't find atom"),
         }
     }
 }
-
-

@@ -1,27 +1,26 @@
-use std::fmt;
+use fnv::FnvHasher;
+use regex::Regex;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::str::from_utf8;
+use std::fmt;
+use std::fs::File;
+use std::hash::BuildHasherDefault;
 use std::io::BufRead;
 use std::io::BufReader;
-use std::fs::File;
-use regex::Regex;
-use std::hash::BuildHasherDefault;
-use fnv::FnvHasher;
+use std::str::from_utf8;
 
 use string_intern::Atom;
 use string_intern::StringIntern;
 
-
 pub type Addr = u64;
 
 pub struct WeakMapEntry {
-/*
-    weak_map: Addr,
-    key: Addr,
-    key_delegate: Addr,
-    value: Addr
-*/
+    /*
+        weak_map: Addr,
+        key: Addr,
+        key_delegate: Addr,
+        value: Addr
+    */
 }
 
 #[derive(PartialEq)]
@@ -37,7 +36,10 @@ pub struct EdgeInfo {
 
 impl EdgeInfo {
     fn new(addr: Addr, label: Atom) -> EdgeInfo {
-        EdgeInfo { addr: addr, label: label }
+        EdgeInfo {
+            addr: addr,
+            label: label,
+        }
     }
 }
 
@@ -61,7 +63,11 @@ impl fmt::Display for NodeType {
 
 impl GraphNode {
     pub fn new(node_type: NodeType, label: Atom) -> GraphNode {
-        GraphNode { node_type: node_type, label: label, edges: Vec::new() }
+        GraphNode {
+            node_type: node_type,
+            label: label,
+            edges: Vec::new(),
+        }
     }
 }
 
@@ -76,7 +82,6 @@ pub struct CCLog {
     pub garbage: AddrHashSet,
     pub known_edges: HashMap<Addr, i32, BuildHasherDefault<FnvHasher>>,
 }
-
 
 enum ParsedLine {
     Node(Addr, GraphNode),
@@ -95,7 +100,7 @@ lazy_static! {
 
 fn addr_char_val(c: u8) -> u64 {
     match c {
-        48...57 => u64::from(c) - 48, // digits
+        48...57 => u64::from(c) - 48,       // digits
         97...102 => u64::from(c) - 97 + 10, // lower case a-f
         _ => panic!("invalid character {}", c as char),
     }
@@ -133,8 +138,7 @@ fn read_refcount_val(s: &[u8]) -> (i32, usize) {
     (rc, len)
 }
 
-fn expect_bytes(expected: &[u8], s: &[u8])
-{
+fn expect_bytes(expected: &[u8], s: &[u8]) {
     for (x, y) in expected.iter().zip(s) {
         assert_eq!(*x as char, *y as char, "Unexpected character");
     }
@@ -153,7 +157,11 @@ fn split_addr(mut s: &[u8]) -> (Addr, usize) {
     (new_addr, 2 + addr_len)
 }
 
-fn process_string_with_refcount(atoms: &mut StringIntern, chunks: &[ParseChunk], mut s: &[u8]) -> (Option<Addr>, Atom, Option<i32>) {
+fn process_string_with_refcount(
+    atoms: &mut StringIntern,
+    chunks: &[ParseChunk],
+    mut s: &[u8],
+) -> (Option<Addr>, Atom, Option<i32>) {
     let mut addr = None;
     let mut rc = None;
     for e in chunks {
@@ -161,19 +169,25 @@ fn process_string_with_refcount(atoms: &mut StringIntern, chunks: &[ParseChunk],
             &ParseChunk::FixedString(expected) => {
                 expect_bytes(expected, s);
                 s = &s[expected.len()..];
-            },
+            }
             &ParseChunk::Address => {
-                assert!(addr.is_none(), "Only expected one address in ParseChunk list");
+                assert!(
+                    addr.is_none(),
+                    "Only expected one address in ParseChunk list"
+                );
                 let (new_addr, addr_len) = split_addr(&s);
                 addr = Some(new_addr);
                 s = &s[addr_len..];
-            },
+            }
             &ParseChunk::RefCount => {
                 let (rc_val, rc_len) = read_refcount_val(&s);
-                assert!(rc.is_none(), "Only expected one refcount in ParseChunk list");
+                assert!(
+                    rc.is_none(),
+                    "Only expected one refcount in ParseChunk list"
+                );
                 rc = Some(rc_val);
                 s = &s[rc_len..];
-            },
+            }
         }
     }
 
@@ -228,8 +242,7 @@ impl CCLog {
         self.nodes.get(node).map(|g| self.atom_string(&g.label))
     }
 
-    fn add_node(&mut self, curr_node: Option<(Addr, GraphNode)>)
-    {
+    fn add_node(&mut self, curr_node: Option<(Addr, GraphNode)>) {
         if let Some((addr, mut node)) = curr_node {
             node.edges.shrink_to_fit();
             assert!(self.nodes.insert(addr, node).is_none());
@@ -247,28 +260,43 @@ impl CCLog {
                     // [gc] or [gc.marked]
                     if s[4] == ']' as u8 {
                         let label = process_string_fixed(&mut atoms, b" [gc] ", s);
-                        return Some(ParsedLine::Node(addr, GraphNode::new(NodeType::GC(false), label)));
+                        return Some(ParsedLine::Node(
+                            addr,
+                            GraphNode::new(NodeType::GC(false), label),
+                        ));
                     } else {
                         let label = process_string_fixed(&mut atoms, b" [gc.marked] ", s);
-                        return Some(ParsedLine::Node(addr, GraphNode::new(NodeType::GC(true), label)));
+                        return Some(ParsedLine::Node(
+                            addr,
+                            GraphNode::new(NodeType::GC(true), label),
+                        ));
                     }
                 }
                 expect_bytes(b" [garbage]", s);
                 Some(ParsedLine::Garbage(addr))
-            },
+            }
             'r' => {
                 // [rc=1234]
-                let ps = [ParseChunk::FixedString(b" [rc="),
-                          ParseChunk::RefCount, ParseChunk::FixedString(b"] ")];
+                let ps = [
+                    ParseChunk::FixedString(b" [rc="),
+                    ParseChunk::RefCount,
+                    ParseChunk::FixedString(b"] "),
+                ];
                 if let (None, label, Some(rc)) = process_string_with_refcount(&mut atoms, &ps, s) {
-                    Some(ParsedLine::Node(addr, GraphNode::new(NodeType::RefCounted(rc), label)))
+                    Some(ParsedLine::Node(
+                        addr,
+                        GraphNode::new(NodeType::RefCounted(rc), label),
+                    ))
                 } else {
                     None
                 }
-            },
+            }
             _ => {
-                let ps = [ParseChunk::FixedString(b" [known="),
-                          ParseChunk::RefCount, ParseChunk::FixedString(b"]")];
+                let ps = [
+                    ParseChunk::FixedString(b" [known="),
+                    ParseChunk::RefCount,
+                    ParseChunk::FixedString(b"]"),
+                ];
                 if let (None, _, Some(count)) = process_string_with_refcount(&mut atoms, &ps, s) {
                     // XXX Comments say that 0x0 is in the
                     // results sometimes. Is this still true?
@@ -284,10 +312,14 @@ impl CCLog {
         let s = line.as_bytes();
         match s[0] as char {
             '>' => {
-                let ps = [ParseChunk::FixedString(b"> "), ParseChunk::Address, ParseChunk::FixedString(b" ")];
+                let ps = [
+                    ParseChunk::FixedString(b"> "),
+                    ParseChunk::Address,
+                    ParseChunk::FixedString(b" "),
+                ];
                 let (addr, label) = process_string(&mut atoms, &ps, s);
                 ParsedLine::Edge(EdgeInfo::new(addr, label))
-            },
+            }
             '#' => ParsedLine::Comment,
             'W' => {
                 if let Some(caps) = WEAK_MAP_RE.captures(&line) {
@@ -299,12 +331,15 @@ impl CCLog {
                 } else {
                     panic!("Invalid line starting with W: {}", line)
                 }
-            },
+            }
             'I' => {
-                let ps = [ParseChunk::FixedString(b"IncrementalRoot "), ParseChunk::Address];
+                let ps = [
+                    ParseChunk::FixedString(b"IncrementalRoot "),
+                    ParseChunk::Address,
+                ];
                 let (addr, _) = process_string(&mut atoms, &ps, s);
                 ParsedLine::IncrRoot(addr)
-            },
+            }
             '=' => {
                 expect_bytes(b"==========", s);
                 ParsedLine::Separator
@@ -328,15 +363,17 @@ impl CCLog {
 
         let mut atoms = StringIntern::new();
 
-        for pl in reader.lines().map(|l|CCLog::parse_line(&mut atoms, l.as_ref().unwrap())) {
+        for pl in reader
+            .lines()
+            .map(|l| CCLog::parse_line(&mut atoms, l.as_ref().unwrap()))
+        {
             match pl {
                 ParsedLine::Node(addr, n) => {
                     cc_graph.add_node(curr_node);
-                    curr_node = Some ((addr, n));
-                },
+                    curr_node = Some((addr, n));
+                }
                 ParsedLine::Edge(e) => curr_node.as_mut().unwrap().1.edges.push(e),
-                ParsedLine::WeakMap(_, _, _, _) => {
-                },
+                ParsedLine::WeakMap(_, _, _, _) => {}
                 ParsedLine::IncrRoot(addr) => {
                     cc_graph.incr_roots.insert(addr);
                 }
@@ -344,9 +381,11 @@ impl CCLog {
                 ParsedLine::Separator => {
                     cc_graph.add_node(curr_node);
                     curr_node = None;
-                },
+                }
                 ParsedLine::Garbage(obj) => assert!(cc_graph.garbage.insert(obj)),
-                ParsedLine::KnownEdge(obj, rc) => assert!(cc_graph.known_edges.insert(obj, rc).is_none()),
+                ParsedLine::KnownEdge(obj, rc) => {
+                    assert!(cc_graph.known_edges.insert(obj, rc).is_none())
+                }
             }
         }
 

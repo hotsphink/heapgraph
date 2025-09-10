@@ -1,20 +1,21 @@
-use std::fs::File;
 use std::env;
+use std::fs::File;
 
-#[macro_use] extern crate lazy_static;
-extern crate regex;
+#[macro_use]
+extern crate lazy_static;
 extern crate fnv;
+extern crate regex;
 
-mod string_intern;
 mod cc_log;
 mod find_roots;
+mod string_intern;
 
 use cc_log::CCLog;
 
 fn main() {
     if env::args().len() < 3 {
         println!("Need at least two arguments (file name, target object)");
-        return
+        return;
     }
 
     let file_name = env::args().nth(1).unwrap();
