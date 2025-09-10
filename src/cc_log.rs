@@ -12,7 +12,14 @@ use std::sync::LazyLock;
 
 use crate::string_intern::{Atom, StringIntern};
 
-pub type Addr = u64;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Addr(pub u64);
+
+impl fmt::Display for Addr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:#x}", self.0)
+    }
+}
 
 pub struct WeakMapEntry {
     /*
@@ -85,18 +92,20 @@ pub struct CCLog {
     pub nodes: HashMap<Addr, GraphNode, BuildHasherDefault<FnvHasher>>,
     pub _weak_map_entries: Vec<WeakMapEntry>,
     pub incr_roots: AddrHashSet,
+    pub gc_roots: AddrHashSet,
     atoms: StringIntern,
     // XXX Should tracking address formatting (eg win vs Linux).
     pub garbage: AddrHashSet,
     pub known_edges: HashMap<Addr, i32, BuildHasherDefault<FnvHasher>>,
+    pub is_cc: bool, // Is this a CC log (as opposed to a GC log)?
 }
 
 enum ParsedLine {
-    Node(Addr, GraphNode),
+    Node(Addr, GraphNode, bool),
     Edge(EdgeInfo),
     WeakMap(Addr, Addr, Addr, Addr),
     IncrRoot(Addr),
-    Comment,
+    Comment(bool), // Whether this comment starts the "Roots" section.
     Separator,
     Garbage(Addr),
     KnownEdge(Addr, i32),
@@ -221,7 +230,7 @@ fn split_addr(mut s: &[u8]) -> Result<(Addr, usize), ParseError> {
     expect_bytes(b"0x", s)?;
     s = &s[2..];
     let (new_addr, addr_len) = read_addr_val(s);
-    Ok((new_addr, 2 + addr_len))
+    Ok((Addr(new_addr), 2 + addr_len))
 }
 
 fn skip_expected<'s>(s: &'s [u8], expected: &[u8]) -> Result<&'s [u8], ParseError> {
@@ -292,17 +301,19 @@ impl CCLog {
             nodes: HashMap::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
             _weak_map_entries: Vec::new(),
             incr_roots: HashSet::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
+            gc_roots: HashSet::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
             atoms: StringIntern::new(),
             garbage: HashSet::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
             known_edges: HashMap::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
+            is_cc: true,
         }
     }
 
     pub fn atomize_addr(addr_str: &str) -> Addr {
         match u64::from_str_radix(addr_str, 16) {
-            Ok(v) => v,
-            Err(_) => {
-                println!("Invalid address string: {}", addr_str);
+            Ok(v) => Addr(v),
+            Err(e) => {
+                println!("Invalid address string: '{}' ({:?})", addr_str, e);
                 panic!("Invalid address string")
             }
         }
@@ -344,6 +355,7 @@ impl CCLog {
         atoms: &mut StringIntern,
         addr: Addr,
         s: &[u8],
+        in_roots: bool,
     ) -> Result<Option<ParsedLine>, ParseError> {
         match s[2] as char {
             'g' => {
@@ -354,6 +366,7 @@ impl CCLog {
                         return Ok(Some(ParsedLine::Node(
                             addr,
                             GraphNode::new(NodeType::GC('W'), label),
+                            false,
                         )));
                     } else {
                         let label = process_string_fixed(atoms, b" [gc.marked] ", s)?;
@@ -361,6 +374,7 @@ impl CCLog {
                         return Ok(Some(ParsedLine::Node(
                             addr,
                             GraphNode::new(NodeType::GC('B'), label),
+                            false,
                         )));
                     }
                 }
@@ -378,6 +392,7 @@ impl CCLog {
                     Ok(Some(ParsedLine::Node(
                         addr,
                         GraphNode::new(NodeType::RefCounted(rc), label),
+                        false,
                     )))
                 } else {
                     Ok(None)
@@ -393,6 +408,7 @@ impl CCLog {
                         Ok(Some(ParsedLine::Node(
                             addr,
                             GraphNode::new(NodeType::GC(color), label),
+                            in_roots,
                         )))
                     }
                     _ => Err(ParseError::new(&format!(
@@ -420,7 +436,11 @@ impl CCLog {
         }
     }
 
-    fn parse_line(atoms: &mut StringIntern, line: &str) -> Result<ParsedLine, ParseError> {
+    fn parse_line(
+        atoms: &mut StringIntern,
+        line: &str,
+        in_roots: bool,
+    ) -> Result<ParsedLine, ParseError> {
         let s = line.as_bytes();
         match s[0] as char {
             '>' => {
@@ -432,7 +452,7 @@ impl CCLog {
                 let (addr, label) = process_string(atoms, &ps, s)?;
                 Ok(ParsedLine::Edge(EdgeInfo::new(addr, label)))
             }
-            '#' => Ok(ParsedLine::Comment),
+            '#' => Ok(ParsedLine::Comment(line.contains("# Roots."))),
             'W' => {
                 if let Some(caps) = WEAK_MAP_RE.captures(line) {
                     let map = CCLog::atomize_weakmap_addr(caps.get(1).unwrap().as_str());
@@ -460,7 +480,7 @@ impl CCLog {
                 // All of the remaining cases start with an address.
                 let (addr, addr_len) = split_addr(s)?;
                 let rest = &s[addr_len..];
-                if let Some(pl) = CCLog::parse_addr_line(atoms, addr, rest)? {
+                if let Some(pl) = CCLog::parse_addr_line(atoms, addr, rest, in_roots)? {
                     Ok(pl)
                 } else {
                     Err(format!("Expected address in line {}", line).into())
@@ -476,12 +496,13 @@ impl CCLog {
 
         let mut atoms = StringIntern::new();
 
+        let mut in_roots = false;
         for (lineno, res) in reader.lines().enumerate() {
             if lineno > 0 && lineno % 1000000 == 0 {
                 println!("processed {} lines...", lineno);
             }
             let line = res.unwrap();
-            let parsed = CCLog::parse_line(&mut atoms, &line);
+            let parsed = CCLog::parse_line(&mut atoms, &line, in_roots);
             if let Err(e) = parsed {
                 return Err(ParseError::with_source(
                     &format!("parse error at line {}", lineno),
@@ -490,7 +511,7 @@ impl CCLog {
             }
             let pl = parsed.unwrap();
             match pl {
-                ParsedLine::Node(addr, n) => {
+                ParsedLine::Node(addr, n, is_gc_root) => {
                     if let Err(e) = cc_graph.add_node(curr_node) {
                         return Err(ParseError::with_source(
                             &format!("error at line {}: '{}'", lineno, line),
@@ -498,13 +519,18 @@ impl CCLog {
                         ));
                     }
                     curr_node = Some((addr, n));
+                    if is_gc_root {
+                        cc_graph.gc_roots.insert(addr);
+                    }
                 }
                 ParsedLine::Edge(e) => curr_node.as_mut().unwrap().1.edges.push(e),
                 ParsedLine::WeakMap(_map, _key, _delegate, _value) => {}
                 ParsedLine::IncrRoot(addr) => {
                     cc_graph.incr_roots.insert(addr);
                 }
-                ParsedLine::Comment => (),
+                ParsedLine::Comment(starts_roots) => {
+                    in_roots = starts_roots;
+                }
                 ParsedLine::Separator => {
                     cc_graph.add_node(curr_node)?;
                     curr_node = None;
@@ -515,6 +541,14 @@ impl CCLog {
                 }
             }
         }
+
+        // Add the final node.
+        if curr_node.is_some() && let Err(e) = cc_graph.add_node(curr_node) {
+            return Err(ParseError::with_source("error at last line", e));
+        }
+
+        // Kind of a hack, but good enough.
+        cc_graph.is_cc = cc_graph.gc_roots.is_empty();
 
         cc_graph.atoms = atoms;
         Ok(cc_graph)

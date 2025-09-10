@@ -17,7 +17,7 @@ fn main() {
     }
 
     let file_name = env::args().nth(1).unwrap();
-    let target_string = env::args().nth(2).unwrap();
+    let mut target_string: &str = &env::args().nth(2).unwrap();
 
     let f = match File::open(file_name) {
         Ok(file) => file,
@@ -27,6 +27,9 @@ fn main() {
     println!("Parsing file.");
     match CCLog::parse(f) {
         Ok(mut cc_log) => {
+            if let Some(addr) = target_string.strip_prefix("0x") {
+                target_string = addr;
+            }
             let target = CCLog::atomize_addr(&target_string);
 
             println!("Finding roots.");

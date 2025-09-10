@@ -13,7 +13,7 @@ use crate::cc_log::NodeType;
 fn print_node(log: &CCLog, node: &Addr) {
     // XXX Should also support Windows-formatted addresses.
     let label = log.node_label(node).unwrap();
-    print!("0x{:x} [{}]", node, label);
+    print!("{} [{}]", node, label);
 }
 
 fn print_edge(log: &CCLog, x: &Addr, y: &Addr) {
@@ -42,22 +42,32 @@ fn _print_known_edges(log: &CCLog, x: &Addr, known_edges: &[Addr]) {
         print_node(log, e);
         print!(" ");
         print_edge(log, e, x);
-        println!(" 0x{:x}", x);
+        println!(" {}", x);
     }
 }
 
 fn explain_root(log: &CCLog, root: &Addr) {
     let root_node = log.nodes.get(root).unwrap();
     let root_is_incr = log.incr_roots.contains(root);
+    let root_is_gc_root = log.gc_roots.contains(root);
 
     // XXX Should also support Windows-formatted addresses.
-    print!("    Root 0x{:x} ", root);
+    print!("    Root {} ", root);
 
-    if root_node.node_type == NodeType::GC('B') || root_node.node_type == NodeType::GC('G') {
+    if log.is_cc
+        && (root_node.node_type == NodeType::GC('B') || root_node.node_type == NodeType::GC('G'))
+    {
         println!("is a marked GC object.");
         if root_is_incr {
-            println!("    It is an incremental root, which means it was touched during an incremental CC.");
+            println!(
+                "    It is an incremental root, which means it was touched during an incremental CC."
+            );
         }
+        return;
+    }
+
+    if !log.is_cc && root_is_gc_root {
+        println!("    It is listed in the roots of the GC graph.");
         return;
     }
 
@@ -130,27 +140,39 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
 
     // Create a fake start object that points to the roots and add it
     // to the graph.
-    let start_addr: Addr = 1;
+    let start_addr = Addr(1);
     assert!(
         !log.nodes.contains_key(&start_addr),
         "Fake object already exists in the graph"
     );
     let mut start_node = GraphNode::new(NodeType::GC('W'), log.atomize_label("START_NODE"));
     let empty_label = log.atomize_label("");
-    for r in log.known_edges.keys().chain(log.incr_roots.iter()).chain(
-        log.nodes
-            .iter()
-            .filter(|&(_, gn)| match gn.node_type {
-                NodeType::GC(c) => c == 'B' || c == 'G',
-                _ => false,
-            })
-            .map(|(x, _)| x),
-    ) {
+    for r in log
+        .known_edges
+        .keys()
+        .chain(log.incr_roots.iter())
+        .chain(log.gc_roots.iter())
+        .chain(
+            log.is_cc
+                .then_some(
+                    log.nodes
+                        .iter()
+                        .filter(|&(_, gn)| match gn.node_type {
+                            NodeType::GC(c) => c == 'B' || c == 'G',
+                            _ => false,
+                        })
+                        .map(|(x, _)| x),
+                )
+                .into_iter()
+                .flatten(),
+        )
+    {
         start_node.edges.push(EdgeInfo {
             addr: *r,
             label: empty_label,
         });
     }
+    println!("  found {} roots", start_node.edges.len());
     assert!(log.nodes.insert(start_addr, start_node).is_none());
     assert!(distances.insert(start_addr, (-1, None)).is_none());
     work_list.push_back(start_addr);
@@ -158,8 +180,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
     println!("Searching graph.");
 
     // Search the graph.
-    while !work_list.is_empty() {
-        let x = work_list.pop_front().unwrap();
+    while let Some(x) = work_list.pop_front() {
         let dist = distances.get(&x).as_mut().unwrap().0;
 
         assert!(
@@ -176,7 +197,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
 
         let x_node = match log.nodes.get(&x) {
             Some(n) => n,
-            None => panic!("missing node: 0x{:x}", x),
+            None => panic!("missing node: {}", x),
         };
 
         let new_dist = dist + 1;
