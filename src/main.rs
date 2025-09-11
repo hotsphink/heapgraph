@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::env;
 use std::fs::File;
 
@@ -10,33 +11,170 @@ mod string_intern;
 
 use cc_log::CCLog;
 
+use crate::cc_log::{Addr, GraphNode};
+use crate::string_intern::Atom;
+
+fn js_lookup(log: &CCLog, node: &GraphNode, path: &[Atom]) -> Option<Addr> {
+    let mut addr = Addr(0);
+    let mut node = node;
+    'component: for &child in path {
+        for e in &node.edges {
+            if e.label == child {
+                node = log
+                    .nodes
+                    .get(&e.addr)
+                    .expect("should only find valid addrs");
+                addr = e.addr;
+                continue 'component;
+            }
+        }
+        return None;
+    }
+    Some(addr)
+}
+
+fn take_census(log: &CCLog, _by_obj : bool) {
+    // Construct a mapping from shape addr => Atom for object "type" description string
+    let mut shapes: HashMap<Addr, Addr> = HashMap::new();
+    let constructor_path: Vec<Atom> = ["base", "baseshape_proto", "constructor"]
+        .into_iter()
+        .map(|s| log.get_atom_for(s).unwrap_or_else(|| panic!("should find {}!", s)))
+        .collect();
+
+    // Oops. No go.
+    let proto_path: Vec<Atom> = ["base", "baseshape_proto"]
+        .into_iter()
+        .map(|s| log.get_atom_for(s).unwrap_or_else(|| panic!("should find {}!", s)))
+        .collect();
+
+    let shape_label = log.get_atom_for("shape").expect("shape atom");
+
+    for (addr, node) in log.nodes.iter() {
+        if node.label == shape_label {
+            if let Some(ctor) = js_lookup(log, node, constructor_path.as_slice()) {
+                // ctor will be something like the address of a node with label "Function Object" or "Function CType"
+                shapes.insert(*addr, ctor);
+            } else if let Some(proto) = js_lookup(log, node, proto_path.as_slice()) {
+                shapes.insert(*addr, proto);
+            } else {
+                // TODO: Get the clasp->name? Or will that be done for us already?
+            }
+        }
+    }
+
+    let mut counts: HashMap<Atom, u64> = HashMap::new(); // FIXME
+    let shape_path = [shape_label];
+    for (_addr, node) in log.nodes.iter() {
+        if log.atom_string(&node.label).starts_with("Object <")
+            || log.atom_string(&node.label).contains("<unknown object>")
+        {
+            if let Some(shape) = js_lookup(log, node, &shape_path) {
+                let group_name = if let Some(ctor) = shapes.get(&shape) {
+                    log.nodes.get(ctor).unwrap().label
+                } else {
+                    0
+                };
+                *counts.entry(group_name).or_insert(0) += 1;
+            }
+        }
+    }
+
+    for (atom, count) in counts.iter() {
+        let label = log.atom_string(atom);
+        let mut desc = label;
+        if let Some(ctor) = desc.strip_prefix("Function ") {
+            desc = ctor.to_owned() + " instance";
+        }
+        println!("{} {:?}", count, desc);
+    }
+}
+
+fn eat_required<'a>(args: &mut Vec<&'a str>) -> Option<&'a str> {
+    if args.is_empty() {
+        None
+    } else {
+        Some(args.remove(0))
+    }
+}
+
+fn eat_arg(args: &mut Vec<&str>, name: &str) -> bool {
+    if let Some(idx) = args.iter().position(|&e| e == name) {
+        args.remove(idx);
+        true
+    } else {
+        false
+    }
+}
+
+fn eat_arg_with_option<'a>(args: &mut Vec<&'a str>, name: &str) -> Option<&'a str> {
+    if let Some(idx) = args.iter().position(|&e| e == name) {
+        args.remove(idx);
+        if let Some(&opt) = args.get(idx) {
+            args.remove(idx);
+            Some(opt)
+        } else {
+            println!("--target parameter missing");
+            None
+        }
+    } else {
+        None
+    }
+}
+
 fn main() {
-    if env::args().len() < 3 {
-        println!("Need at least two arguments (file name, target object)");
+    let args_owner: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<&str> = args_owner.iter().map(|s| s.as_str()).collect();
+
+    let target_string = eat_arg_with_option(&mut args, "--target");
+
+    // Dummy for now.
+    let want_obj = eat_arg(&mut args, "--obj");
+
+    if args.len() < 2 || args[0] == "--help" {
+        println!(
+            "Usage:\n  heapgraph find --target TARGET <heapfile>\n  heapgraph gc-census [--obj] <heapfile>"
+        );
         return;
     }
 
-    let file_name = env::args().nth(1).unwrap();
-    let mut target_string: &str = &env::args().nth(2).unwrap();
+    let command = eat_required(&mut args).expect("no command given (see --help)");
 
-    let f = match File::open(file_name) {
-        Ok(file) => file,
+    let file_name = *args.first().expect("filename required");
+    let file = match File::open(file_name) {
+        Ok(f) => f,
         Err(err) => return println!("File error: {}", err),
     };
 
-    println!("Parsing file.");
-    match CCLog::parse(f) {
-        Ok(mut cc_log) => {
-            if let Some(addr) = target_string.strip_prefix("0x") {
-                target_string = addr;
-            }
-            let target = CCLog::atomize_addr(&target_string);
+    if command == "find" {
+        let mut target_string = target_string.expect("--target required");
 
-            println!("Finding roots.");
-            find_roots::find_roots(&mut cc_log, target);
+        println!("Parsing file.");
+        match CCLog::parse(file) {
+            Ok(mut cc_log) => {
+                if let Some(addr) = target_string.strip_prefix("0x") {
+                    target_string = addr;
+                }
+                let target = CCLog::atomize_addr(target_string);
+
+                println!("Finding roots.");
+                find_roots::find_roots(&mut cc_log, target);
+            }
+            Err(e) => {
+                println!("{}", e);
+            }
         }
-        Err(e) => {
-            println!("{}", e);
+        return;
+    }
+
+    if command == "gc-census" {
+        println!("Parsing file.");
+        match CCLog::parse(file) {
+            Ok(gc_log) => {
+                take_census(&gc_log, want_obj);
+            }
+            Err(e) => {
+                println!("{}", e);
+            }
         }
     }
 }

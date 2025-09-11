@@ -8,10 +8,6 @@ edition = "2024"
 name = "heapgraph"
 path = "src/main.rs"
 
-[[bin]]
-name = "gc_census"
-path = "src/gc_census.rs"
-
 [dependencies]
 regex = "1.5.5"
 fnv = "1.0.5"
