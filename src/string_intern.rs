@@ -27,6 +27,10 @@ impl StringIntern {
         new_id
     }
 
+    pub fn lookup(&self, s: &str) -> Option<Atom> {
+        self.to_atom.get(s).copied()
+    }
+
     pub fn get(&self, atom: &Atom) -> &str {
         self.from_atom.get(atom).expect("Didn't find atom")
     }

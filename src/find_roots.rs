@@ -54,7 +54,7 @@ fn explain_root(log: &CCLog, root: &Addr) {
     // XXX Should also support Windows-formatted addresses.
     print!("    Root {} ", root);
 
-    if log.is_cc
+    if log.variant == LogType::CCLog
         && (root_node.node_type == NodeType::GC('B') || root_node.node_type == NodeType::GC('G'))
     {
         println!("is a marked GC object.");
@@ -66,7 +66,7 @@ fn explain_root(log: &CCLog, root: &Addr) {
         return;
     }
 
-    if !log.is_cc && root_is_gc_root {
+    if log.variant == LogType::GCLog && root_is_gc_root {
         println!("    It is listed in the roots of the GC graph.");
         return;
     }
@@ -153,7 +153,7 @@ pub fn find_roots(log: &mut CCLog, target: Addr) {
         .chain(log.incr_roots.iter())
         .chain(log.gc_roots.iter())
         .chain(
-            log.is_cc
+            (log.variant == LogType::CCLog)
                 .then_some(
                     log.nodes
                         .iter()

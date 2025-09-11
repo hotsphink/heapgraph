@@ -15,6 +15,12 @@ use crate::string_intern::{Atom, StringIntern};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Addr(pub u64);
 
+#[derive(Eq, PartialEq)]
+pub enum LogType {
+    CCLog,
+    GCLog,
+}
+
 impl fmt::Display for Addr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{:#x}", self.0)
@@ -97,7 +103,7 @@ pub struct CCLog {
     // XXX Should tracking address formatting (eg win vs Linux).
     pub garbage: AddrHashSet,
     pub known_edges: HashMap<Addr, i32, BuildHasherDefault<FnvHasher>>,
-    pub is_cc: bool, // Is this a CC log (as opposed to a GC log)?
+    pub variant: LogType,
 }
 
 enum ParsedLine {
@@ -175,6 +181,7 @@ enum ParseChunk<'a> {
     FixedString(&'a [u8]),
     Address,
     RefCount,
+    OptionalString(&'a [u8]),
 }
 
 #[derive(Debug)]
@@ -250,6 +257,11 @@ fn process_string_with_refcount(
             ParseChunk::FixedString(expected) => {
                 s = skip_expected(s, expected)?;
             }
+            ParseChunk::OptionalString(expected) => {
+                if let Some(rest) = s.strip_prefix(expected) {
+                    s = rest;
+                }
+            }
             ParseChunk::Address => {
                 if addr.is_some() {
                     return Err("Only expected one address in ParseChunk list".into());
@@ -305,7 +317,7 @@ impl CCLog {
             atoms: StringIntern::new(),
             garbage: HashSet::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
             known_edges: HashMap::with_hasher(BuildHasherDefault::<FnvHasher>::default()),
-            is_cc: true,
+            variant: LogType::CCLog,
         }
     }
 
@@ -321,6 +333,10 @@ impl CCLog {
 
     pub fn atomize_label(&mut self, label: &str) -> Atom {
         self.atoms.add(label)
+    }
+
+    pub fn get_atom_for(&self, label: &str) -> Option<Atom> {
+        self.atoms.lookup(label)
     }
 
     pub fn atom_string(&self, a: &Atom) -> String {
@@ -448,6 +464,9 @@ impl CCLog {
                     ParseChunk::FixedString(b"> "),
                     ParseChunk::Address,
                     ParseChunk::FixedString(b" "),
+                    ParseChunk::OptionalString(b"B "),
+                    ParseChunk::OptionalString(b"G "),
+                    ParseChunk::OptionalString(b"W "),
                 ];
                 let (addr, label) = process_string(atoms, &ps, s)?;
                 Ok(ParsedLine::Edge(EdgeInfo::new(addr, label)))
@@ -548,7 +567,11 @@ impl CCLog {
         }
 
         // Kind of a hack, but good enough.
-        cc_graph.is_cc = cc_graph.gc_roots.is_empty();
+        cc_graph.variant = if cc_graph.gc_roots.is_empty() {
+            LogType::CCLog
+        } else {
+            LogType::GCLog
+        };
 
         cc_graph.atoms = atoms;
         Ok(cc_graph)
