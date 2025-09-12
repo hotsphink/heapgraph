@@ -5,8 +5,10 @@ use std::collections::HashSet;
 use std::fmt;
 use std::fs::File;
 use std::hash::BuildHasherDefault;
+use std::io;
 use std::io::BufRead;
 use std::io::BufReader;
+use std::io::Write;
 use std::str::from_utf8;
 use std::sync::LazyLock;
 
@@ -518,7 +520,8 @@ impl CCLog {
         let mut in_roots = false;
         for (lineno, res) in reader.lines().enumerate() {
             if lineno > 0 && lineno % 1000000 == 0 {
-                println!("processed {} lines...", lineno);
+                eprint!("\rprocessed {} lines...", lineno);
+                let _ = io::stdout().flush();
             }
             let line = res.unwrap();
             let parsed = CCLog::parse_line(&mut atoms, &line, in_roots);
@@ -560,9 +563,12 @@ impl CCLog {
                 }
             }
         }
+        eprintln!();
 
         // Add the final node.
-        if curr_node.is_some() && let Err(e) = cc_graph.add_node(curr_node) {
+        if curr_node.is_some()
+            && let Err(e) = cc_graph.add_node(curr_node)
+        {
             return Err(ParseError::with_source("error at last line", e));
         }
 

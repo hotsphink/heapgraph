@@ -33,22 +33,96 @@ fn js_lookup(log: &CCLog, node: &GraphNode, path: &[Atom]) -> Option<Addr> {
     Some(addr)
 }
 
-fn take_census(log: &CCLog, _by_obj : bool) {
-    // Construct a mapping from shape addr => Atom for object "type" description string
-    let mut shapes: HashMap<Addr, Addr> = HashMap::new();
+fn take_census(log: &CCLog) {
+    // FIXME: Probably shouldn't panic if one of these Atoms is not found.
+    let whole: HashMap<&str, &str> = HashMap::from([
+        ("jitcode", "jitcode"),
+        ("shape", "shape"),
+        ("base_shape", "baseshape"),
+        ("prop_map", "property map"),
+        ("getter_setter", "accessor"),
+        ("reg_exp_shared", "regexp"),
+        ("Array <unknown object>", "array"),
+        ("Function", "function"), // anonymous function?
+    ]);
+    let whole_atoms : HashMap<Atom, &str> = whole
+        .iter()
+        .map(|(&k, &n)| {
+            (
+                log.get_atom_for(k)
+                    .unwrap_or_else(|| panic!("missing atom {}", k)),
+                n,
+            )
+        })
+        .collect();
+    let prefixed = HashMap::from([
+        ("symbol ", "symbol"),
+        ("scope", "scope"),
+        ("Function ", "function"),
+        ("string ", "string"),
+        ("substring ", "substring"),
+        ("script ", "script"),
+    ]);
+    let suffixed = HashMap::from([
+        (" <unknown object>", "object"),
+    ]);
+
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    'node: for (_addr, node) in log.nodes.iter() {
+        // label is an Atom.
+        if let Some(&name) = whole_atoms.get(&node.label) {
+            *counts.entry(name).or_insert(0) += 1;
+            continue;
+        }
+
+        // label matches a known prefix.
+        let label = log.atom_string(&node.label);
+        for (&prefix, &key) in prefixed.iter() {
+            if label.starts_with(prefix) {
+                *counts.entry(key).or_insert(0) += 1;
+                continue 'node;
+            }
+        }
+
+        // label matches a known suffix.
+        for (&suffix, &key) in suffixed.iter() {
+            if label.ends_with(suffix) {
+                *counts.entry(key).or_insert(0) += 1;
+                continue 'node;
+            }
+        }
+
+        println!("Unknown: {}", label);
+    }
+
+    let mut items : Vec<_> = counts.iter().collect();
+    items.sort_by(|a, b| a.1.cmp(b.1));
+    for (&label, &count) in items {
+        println!("{} {:?}", count, label);
+    }
+}
+
+fn take_obj_census(log: &CCLog) {
     let constructor_path: Vec<Atom> = ["base", "baseshape_proto", "constructor"]
         .into_iter()
-        .map(|s| log.get_atom_for(s).unwrap_or_else(|| panic!("should find {}!", s)))
+        .map(|s| {
+            log.get_atom_for(s)
+                .unwrap_or_else(|| panic!("should find {}!", s))
+        })
         .collect();
 
     // Oops. No go.
     let proto_path: Vec<Atom> = ["base", "baseshape_proto"]
         .into_iter()
-        .map(|s| log.get_atom_for(s).unwrap_or_else(|| panic!("should find {}!", s)))
+        .map(|s| {
+            log.get_atom_for(s)
+                .unwrap_or_else(|| panic!("should find {}!", s))
+        })
         .collect();
 
+    // Construct a mapping from shape addr => Atom for object "type" description string
     let shape_label = log.get_atom_for("shape").expect("shape atom");
-
+    let mut shapes: HashMap<Addr, Addr> = HashMap::new();
     for (addr, node) in log.nodes.iter() {
         if node.label == shape_label {
             if let Some(ctor) = js_lookup(log, node, constructor_path.as_slice()) {
@@ -170,7 +244,11 @@ fn main() {
         println!("Parsing file.");
         match CCLog::parse(file) {
             Ok(gc_log) => {
-                take_census(&gc_log, want_obj);
+                if want_obj {
+                    take_obj_census(&gc_log);
+                } else {
+                    take_census(&gc_log);
+                }
             }
             Err(e) => {
                 println!("{}", e);
