@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs::File;
+use std::io;
+use std::io::Write;
 
 extern crate fnv;
 extern crate regex;
@@ -249,6 +251,9 @@ fn main() {
                 } else {
                     take_census(&gc_log);
                 }
+                // Fast shutdown.
+                io::stdout().flush().unwrap();
+                std::process::exit(0);
             }
             Err(e) => {
                 println!("{}", e);
